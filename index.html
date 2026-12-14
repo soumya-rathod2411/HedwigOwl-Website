@@ -120,7 +120,14 @@
     <div class="reader-panel" role="dialog" aria-modal="true" aria-labelledby="reader-title">
       <div class="reader-bar">
         <span id="reader-title" class="reader-title">Report</span>
-        <button type="button" id="reader-close" class="reader-close" aria-label="Close report">&times;</button>
+        <div class="reader-actions">
+          <!-- Points at the report's PDF; GitHub serves PDFs as a download, so tapping saves the file. -->
+          <a id="reader-download" class="reader-download" href="#" download rel="noopener noreferrer" aria-label="Download this report as a PDF">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m0 0L4.8 6.8M8 10l3.2-3.2M2.5 13.5h11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span class="reader-download-text">Download</span>
+          </a>
+          <button type="button" id="reader-close" class="reader-close" aria-label="Close report">&times;</button>
+        </div>
       </div>
       <div id="reader-body" class="reader-body"></div>
     </div>
