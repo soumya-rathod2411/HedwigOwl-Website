@@ -354,6 +354,7 @@
   const readerBody = document.getElementById("reader-body");
   const readerTitle = document.getElementById("reader-title");
   let lastFocused = null;
+  let currentFile = null;   // the report open in the reader (what Download saves)
 
   // Adds text to a parent, turning **bold** pieces into <strong>. Built
   // with createElement/textContent only, so report text can never inject HTML.
@@ -417,7 +418,7 @@
   function openReader(file) {
     lastFocused = document.activeElement;
     readerTitle.textContent = "Report \u2014 " + formatDisplayDate(file.date);
-    document.getElementById("reader-download").href = file.pdfUrl;
+    currentFile = file;
     readerBody.textContent = "Loading report\u2026";
     readerEl.hidden = false;
     document.body.classList.add("reader-open");
@@ -434,6 +435,35 @@
         readerBody.textContent = "Couldn't load this report right now. Please try again.";
       });
   }
+
+  // Saves the PDF of the report that is open. The file is fetched and handed to
+  // the browser as a same-origin blob, so it always saves as a real .pdf named
+  // like hedwig_report_2026-12-14.pdf (a plain cross-site link can't set that).
+  // If the fetch fails, the PDF opens in a new tab instead.
+  const downloadBtn = document.getElementById("reader-download");
+  downloadBtn.addEventListener("click", () => {
+    if (!currentFile) return;
+    const file = currentFile;
+    downloadBtn.disabled = true;
+    fetch(file.pdfUrl)
+      .then((res) => { if (!res.ok) throw new Error("HTTP " + res.status); return res.blob(); })
+      .then((blob) => {
+        const pdf = new Blob([blob], { type: "application/pdf" });
+        const url = URL.createObjectURL(pdf);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = file.id;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
+      })
+      .catch((err) => {
+        console.error("Hedwig PDF download failed:", err);
+        window.open(file.pdfUrl, "_blank", "noopener");
+      })
+      .finally(() => { downloadBtn.disabled = false; });
+  });
 
   function closeReader() {
     readerEl.hidden = true;
