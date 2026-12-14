@@ -68,7 +68,8 @@
             name: "Hedwig Report",
             type: "pdf",
             date: entry.date,
-            url: REPO_BASE_URL + "reports/txt/" + entry.txt
+            url: REPO_BASE_URL + "reports/txt/" + entry.txt,
+            pdfUrl: REPO_BASE_URL + "reports/pdf/" + entry.pdf
           }));
       });
 
@@ -416,6 +417,7 @@
   function openReader(file) {
     lastFocused = document.activeElement;
     readerTitle.textContent = "Report \u2014 " + formatDisplayDate(file.date);
+    document.getElementById("reader-download").href = file.pdfUrl;
     readerBody.textContent = "Loading report\u2026";
     readerEl.hidden = false;
     document.body.classList.add("reader-open");
