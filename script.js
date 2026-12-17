@@ -30,8 +30,10 @@
   // goes out -- everyone just waits on the same promise.
   let archiveFetchPromise = null;
 
-  function fetchArchive() {
-    if (archiveFetchPromise) return archiveFetchPromise;
+  // The original (GitHub) source of the report list. Kept as a fallback now
+  // that Supabase is the main source (see fetchArchive below).
+  function fetchArchiveFromGitHub() {
+    let archiveFetchPromise;   // local: caching is done by fetchArchive()
 
     archiveFetchPromise = // Cache-bust by the minute so a freshly pushed report shows up without
     // waiting on the browser/CDN to expire its old copy of index.json.
@@ -73,6 +75,66 @@
           }));
       });
 
+    return archiveFetchPromise;
+  }
+
+  /* ---- Supabase (main source once configured) ----
+     Fill these two in after the Supabase setup. Both are SAFE to be public:
+     the URL is just an address, and the "anon / publishable" key can only
+     READ reports (the database rules forbid it from changing anything).
+     NEVER put the secret / service key here. Leave them "" to keep using
+     GitHub only. */
+  const SUPABASE_URL = "https://nhrsblmsgfunjwyqfknw.supabase.co";        // e.g. "https://abcdefgh.supabase.co"
+  const SUPABASE_ANON_KEY = "sb_publishable_YGWlkKFKRSoZxE2jKYsacA_u38Eq3wC";   // the public read-only key
+
+  const SUPABASE_ON =
+    /^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(SUPABASE_URL) && SUPABASE_ANON_KEY.length > 20;
+
+  function supabaseHeaders() {
+    const h = { apikey: SUPABASE_ANON_KEY };
+    if (SUPABASE_ANON_KEY.startsWith("eyJ")) h.Authorization = "Bearer " + SUPABASE_ANON_KEY;
+    return h;
+  }
+
+  function fetchArchiveFromSupabase() {
+    const url = SUPABASE_URL + "/rest/v1/reports?select=report_date,pdf_path&order=report_date.desc&limit=1000";
+    return fetch(url, { headers: supabaseHeaders() })
+      .then((res) => {
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        return res.json();
+      })
+      .then((rows) => {
+        if (!Array.isArray(rows) || rows.length === 0) throw new Error("Supabase returned no reports");
+        const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+        const PDF_PATTERN = /^hedwig_report_\d{4}-\d{2}-\d{2}\.pdf$/;
+        return rows
+          .filter((r) =>
+            r && DATE_PATTERN.test(String(r.report_date)) && PDF_PATTERN.test(String(r.pdf_path)))
+          .map((r) => {
+            const pdfUrl = SUPABASE_URL + "/storage/v1/object/public/reports-pdf/" + r.pdf_path;
+            return {
+              id: r.pdf_path,
+              name: "Hedwig Report",
+              type: "pdf",
+              date: r.report_date,
+              source: "supabase",
+              url: pdfUrl,
+              pdfUrl: pdfUrl
+            };
+          });
+      });
+  }
+
+  // Supabase first; if it is not configured, paused, or empty, fall back to
+  // the GitHub copy so the site never goes blank.
+  function fetchArchive() {
+    if (archiveFetchPromise) return archiveFetchPromise;
+    archiveFetchPromise = SUPABASE_ON
+      ? fetchArchiveFromSupabase().catch((err) => {
+          console.error("Supabase list failed, using GitHub instead:", err);
+          return fetchArchiveFromGitHub();
+        })
+      : fetchArchiveFromGitHub();
     return archiveFetchPromise;
   }
 
@@ -415,6 +477,38 @@
     });
   }
 
+  // Gets the report's text. Reports that came from Supabase keep their text in
+  // the database; if that fails (or the report came from GitHub) the .txt copy
+  // in the repo is used.
+  function loadReportText(file) {
+    const fromGitHub = () => {
+      const txtUrl = file.source === "supabase"
+        ? REPO_BASE_URL + "reports/txt/" + file.id.replace(/\.pdf$/, ".txt")
+        : file.url;
+      return fetch(txtUrl + "?v=" + Math.floor(Date.now() / 60000)).then((res) => {
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        return res.text();
+      });
+    };
+    if (file.source !== "supabase") return fromGitHub();
+    const url = SUPABASE_URL + "/rest/v1/reports?report_date=eq." + encodeURIComponent(file.date) + "&select=body_text";
+    return fetch(url, { headers: supabaseHeaders() })
+      .then((res) => {
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        return res.json();
+      })
+      .then((rows) => {
+        if (!Array.isArray(rows) || !rows[0] || typeof rows[0].body_text !== "string") {
+          throw new Error("no text for this report");
+        }
+        return rows[0].body_text;
+      })
+      .catch((err) => {
+        console.error("Supabase text failed, using GitHub copy:", err);
+        return fromGitHub();
+      });
+  }
+
   function openReader(file) {
     lastFocused = document.activeElement;
     readerTitle.textContent = "Report \u2014 " + formatDisplayDate(file.date);
@@ -424,11 +518,7 @@
     document.body.classList.add("reader-open");
     document.getElementById("reader-close").focus();
 
-    fetch(file.url + "?v=" + Math.floor(Date.now() / 60000))
-      .then((res) => {
-        if (!res.ok) throw new Error("HTTP " + res.status);
-        return res.text();
-      })
+    loadReportText(file)
       .then(renderReportText)
       .catch((err) => {
         console.error("Hedwig report fetch failed:", err);
